@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, go64-pilot]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
