@@ -12,7 +12,8 @@ import time
 WIDTH, HEIGHT = 392, 272
 
 
-def load_kernel_harness(source):
+def load_harness(source):
+    """kora's QEMU smoke test, whose Qemu class this test drives."""
     spec = importlib.util.spec_from_file_location("kora_qemu_smoke", source / "tests/run-qemu-smoke.py")
     harness = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(harness)
@@ -110,7 +111,7 @@ def run(q, qmp):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--source", type=Path, required=True, help="a kora checkout (its tests/run-qemu-smoke.py)")
     parser.add_argument("--kernel", type=Path, required=True)
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -119,7 +120,7 @@ def main():
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     qmp = out / "go64.qmp"
-    harness = load_kernel_harness(args.source.resolve())
+    harness = load_harness(args.source.resolve())
     extra = ["-device", "ramfb", "-device", "virtio-keyboard-device",
              "-qmp", "unix:go64.qmp,server=on,wait=off",
              "-drive", f"if=none,id=root,format=raw,file={args.image.resolve()},readonly=on",
