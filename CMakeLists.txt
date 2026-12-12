@@ -1,8 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(go64 C ASM)
 
-set(KORAOS_SOURCE "" CACHE PATH "KoraOS checkout for an AArch64 EL0 build")
-set(KORAOS_LIBC "" CACHE FILEPATH "KoraOS cross-built libkoraos_libc.a")
+set(KORAOS_KERNEL "" CACHE PATH "KoraOS kernel checkout (its SDK) for an AArch64 EL0 build")
 
 add_library(c64-core STATIC src/core.c)
 target_include_directories(c64-core PUBLIC src)
@@ -10,22 +9,17 @@ target_include_directories(c64-core SYSTEM PUBLIC vendor/chips)
 target_compile_options(c64-core PRIVATE -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections)
 target_compile_features(c64-core PUBLIC c_std_11)
 
-if(KORAOS_SOURCE)
-    if(NOT EXISTS "${KORAOS_LIBC}")
-        message(FATAL_ERROR "Set KORAOS_LIBC to the cross-built libc archive")
-    endif()
-    set(user "${KORAOS_SOURCE}/user")
-    add_executable(go64 src/kora_main.c
-        "${user}/libscreen/screen.c" "${user}/libk/syscall.S" "${user}/libk/mutex.c"
-        "${user}/libk/job.c" "${user}/libk/heap.c")
+if(KORAOS_KERNEL)
+    # The KoraOS SDK: the libc, libk and libscreen as library targets.
+    include("${KORAOS_KERNEL}/cmake/koraos-sdk.cmake")
+    add_executable(go64 src/kora_main.c)
     foreach(target IN ITEMS go64 c64-core)
-        target_include_directories(${target} SYSTEM PRIVATE "${user}/libc/includes")
+        target_include_directories(${target} SYSTEM PRIVATE "${KORAOS_LIBC_INCLUDE_DIR}")
         target_compile_options(${target} PRIVATE -O2 -mcpu=cortex-a72 -ffreestanding
             -fno-builtin -fno-stack-protector -fPIE)
     endforeach()
-    target_include_directories(go64 PRIVATE "${user}")
     target_compile_options(go64 PRIVATE -Wall -Wextra -Werror -Wframe-larger-than=2048)
-    target_link_libraries(go64 PRIVATE c64-core "${KORAOS_LIBC}")
+    target_link_libraries(go64 PRIVATE c64-core koraos_screen)
     target_link_options(go64 PRIVATE -nostdlib -fuse-ld=lld -Wl,-pie -Wl,-e,_start
         -Wl,--pack-dyn-relocs=none -Wl,-z,norelro -Wl,-z,noexecstack -Wl,-z,max-page-size=4096
         -Wl,-z,stack-size=131072 -Wl,--gc-sections)

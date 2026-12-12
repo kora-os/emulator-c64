@@ -12,7 +12,7 @@ mkdir -p "$2"
 out=$(cd "$2" && pwd)
 
 "$kernel/build.sh" --target qemu_virt --build-dir "$out/kernel"
-"$repo/tools/build-program.sh" "$kernel" "$out/kernel/userfs/aarch64/libc/libkoraos_libc.a" "$out/elf"
+"$repo/tools/build-program.sh" "$kernel" "$out/elf"
 
 fixture_args=()
 if [[ ${3:-} == --smoke ]]; then
