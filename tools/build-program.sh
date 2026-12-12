@@ -2,14 +2,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
 
-if [[ $# -ne 3 ]]; then
-    echo 'Usage: tools/build-program.sh KORAOS_SOURCE KORAOS_LIBC OUTPUT_DIR' >&2
+# KORAOS_LIBC, from the time before the kernel's SDK, is accepted and ignored:
+# the SDK builds the libc it links.
+if [[ $# -ne 2 && $# -ne 3 ]]; then
+    echo 'Usage: tools/build-program.sh KORAOS_KERNEL OUTPUT_DIR' >&2
     exit 2
 fi
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 kernel=$(cd "$1" && pwd)
-if ! rg -q '^int screen_watch_focus\(' "$kernel/user/libscreen/screen.h"; then
-    echo 'The selected KoraOS revision lacks libscreen focus events (kernel PR #156).' >&2
+if [[ ! -f "$kernel/cmake/koraos-sdk.cmake" ]]; then
+    echo 'The selected KoraOS kernel has no SDK (cmake/koraos-sdk.cmake).' >&2
     exit 1
 fi
 if [[ "$(uname -s)" == Darwin ]] && command -v brew >/dev/null; then
@@ -18,11 +20,10 @@ if [[ "$(uname -s)" == Darwin ]] && command -v brew >/dev/null; then
         export PATH="$llvm_bin:$PATH"
     fi
 fi
-libc=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
-mkdir -p "$3"
-out=$(cd "$3" && pwd)
+mkdir -p "${!#}"
+out=$(cd "${!#}" && pwd)
 cmake -S "$repo" -B "$out" -DCMAKE_TOOLCHAIN_FILE="$repo/cmake/koraos.cmake" \
-    -DKORAOS_SOURCE="$kernel" -DKORAOS_LIBC="$libc"
+    -DKORAOS_KERNEL="$kernel"
 cmake --build "$out" --parallel 4
 
 llvm-readelf -h -l -d "$out/go64.elf" > "$out/readelf.txt"
