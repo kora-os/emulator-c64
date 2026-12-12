@@ -6,12 +6,14 @@ separate 392×272 screen. [Core selection and firmware provenance](PROVENANCE.md
 
 ## Try it in QEMU
 
-Keep the kernel and emulator checkouts as siblings. Install Clang, LLD, LLVM
-tools, CMake, mtools, Python 3, ripgrep, and `qemu-system-aarch64`. The kernel
-revision in [kernel.rev](kernel.rev) is the baseline CI tests.
+Install Clang, LLD, LLVM tools, CMake, mtools, Python 3, ripgrep, and
+`qemu-system-aarch64`. The emulator builds with the kernel's SDK on a KoraOS
+volume made by [kora](https://github.com/kora-os/kora), which holds this
+repository as its `emulators/c64` submodule. In a kora checkout, after
+`./build.sh --userfs-only` there:
 
 ```sh
-tools/build-port.sh ../koraos build/port --run
+tools/build-port.sh ../.. build/port --run    # from kora's emulators/c64
 ```
 
 At the KoraCLI prompt, use `!go64` in Python or BASIC mode or `go64` in OS mode.
@@ -44,10 +46,9 @@ paired. The repository bundles the Open ROMs set and its source.
 !go64 --rom open
 ```
 
-For standalone SD images, build the userfs with `tools/build-port.sh`, then
-pass `build/port/image` as `--userfs-dir` to the kernel's Pi build and SD
-image tools. This repository also provides the build, install, and startup
-entry points used by Kora Distribution. [Kernel SD packaging guide](https://github.com/kora-os/kernel/blob/main/docs/developer-guide.md#raspberry-pi-deployment)
+Kora builds the emulator into every KoraOS image, and its SD image for Pi 3
+and Pi 4 too (`./build.sh --sd-image` there). This repository provides the
+build, install, and startup entry points kora uses.
 
 The pilot supports BASIC, keyboard input, SID audio, and PRG quickload.
 Disk, tape, and cartridge images are candidates for the next core evaluation.
@@ -58,10 +59,14 @@ Disk, tape, and cartridge images are candidates for the next core evaluation.
 cmake -S . -B build/host -DCMAKE_C_COMPILER=clang
 cmake --build build/host --parallel
 ctest --test-dir build/host --output-on-failure
-tools/build-port.sh ../koraos build/port --smoke
+tools/build-port.sh ../.. build/port --smoke    # from kora's emulators/c64
 ```
 
 CI checks the vendored code and firmware digests, builds the host harness,
-verifies the AArch64 PIE, and runs the installed command in QEMU. The ROM
-override test uses a small synthetic firmware set.
+verifies the AArch64 PIE with the kernel's SDK, and runs kora's system
+workflow with this change in its submodule, where the installed command runs
+in QEMU (`./build.sh --smoke` there). The ROM override test uses a small
+synthetic firmware set. A change that needs one in the kernel, userland or
+kora uses the same branch name in each of your forks: kora's system workflow
+picks them up together.
 Commodore 64 emulator for KoraOS
