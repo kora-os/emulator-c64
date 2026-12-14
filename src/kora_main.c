@@ -14,6 +14,11 @@ static struct go64_roms roms;
 static uint8_t prg[GO64_PRG_LIMIT];
 static uint8_t held[256];
 static uint8_t key_count[256];
+/* The numeric keypad is a joystick: 8 4 6 2 and the corners move, 0, 5 and
+ * Enter fire. Its keys are not the C64's (which has no keypad); the core's
+ * own keyboard joystick would take Space and the cursor keys instead. */
+static uint8_t joystick_held[256];
+static unsigned joystick_port = 2;
 static bool sound_enabled;
 static int16_t pcm[PCM_CAPACITY * 2];
 static size_t pcm_frames;
@@ -104,7 +109,36 @@ static uint8_t c64_key(const struct input_event *event) {
     }
 }
 
+static uint8_t joystick_bits(unsigned hid) {
+    switch (hid) {
+    case 0x60: return C64_JOYSTICK_UP;
+    case 0x5a: return C64_JOYSTICK_DOWN;
+    case 0x5c: return C64_JOYSTICK_LEFT;
+    case 0x5e: return C64_JOYSTICK_RIGHT;
+    case 0x5f: return C64_JOYSTICK_UP | C64_JOYSTICK_LEFT;
+    case 0x61: return C64_JOYSTICK_UP | C64_JOYSTICK_RIGHT;
+    case 0x59: return C64_JOYSTICK_DOWN | C64_JOYSTICK_LEFT;
+    case 0x5b: return C64_JOYSTICK_DOWN | C64_JOYSTICK_RIGHT;
+    case 0x62:
+    case 0x5d:
+    case 0x58: return C64_JOYSTICK_BTN;
+    default: return 0;
+    }
+}
+
+static void update_joystick(void) {
+    uint8_t mask = 0;
+    for (unsigned hid = 0; hid < sizeof(joystick_held); hid++) {
+        mask |= joystick_held[hid];
+    }
+    c64_joystick(&machine, joystick_port == 1 ? mask : 0, joystick_port == 2 ? mask : 0);
+}
+
 static void release(unsigned hid) {
+    if (joystick_held[hid] != 0) {
+        joystick_held[hid] = 0;
+        update_joystick();
+    }
     uint8_t key = held[hid];
     if (key != 0 && --key_count[key] == 0) {
         c64_key_up(&machine, key);
@@ -126,6 +160,12 @@ static bool events(screen_t *screen) {
             if (event.keycode == KEY_ESCAPE) {
                 return false;
             }
+            uint8_t bits = joystick_bits(event.keycode);
+            if (bits != 0) {
+                joystick_held[event.keycode] = bits;
+                update_joystick();
+                continue;
+            }
             uint8_t key = c64_key(&event);
             if (key != 0) {
                 held[event.keycode] = key;
@@ -139,7 +179,7 @@ static bool events(screen_t *screen) {
 }
 
 static void usage(FILE *stream) {
-    fputs("Usage: go64 [--rom open|DIR] [--mute] [PROGRAM.prg]\n", stream);
+    fputs("Usage: go64 [--rom open|DIR] [--joystick 1|2] [--mute] [PROGRAM.prg|DISK.d64]\n", stream);
 }
 
 int main(int argc, char **argv) {
@@ -157,6 +197,9 @@ int main(int argc, char **argv) {
             if (strcmp(rom_dir, "open") == 0) {
                 rom_dir = OPEN_ROM_DIR;
             }
+        } else if (strcmp(argv[i], "--joystick") == 0 && i + 1 < argc &&
+                   (strcmp(argv[i + 1], "1") == 0 || strcmp(argv[i + 1], "2") == 0)) {
+            joystick_port = (unsigned)(argv[++i][0] - '0');
         } else if (strcmp(argv[i], "--mute") == 0) {
             mute = true;
         } else if (argv[i][0] != '-' && image == NULL) {
@@ -171,7 +214,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     size_t prg_size = 0;
-    if (image != NULL && !go64_read_prg(image, C64_ROOT "images", prg, &prg_size)) {
+    if (image != NULL && !go64_read_program(image, C64_ROOT "images", prg, &prg_size)) {
         fprintf(stderr, "go64: cannot load C64 PRG %s\n", image);
         return 1;
     }
@@ -190,11 +233,14 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    unsigned boot_frames = GO64_BOOT_FRAMES;
+    unsigned boot_frames = 0;
     unsigned long next = uptime_us();
     while (!screen_gone(screen) && events(screen)) {
         c64_exec(&machine, GO64_FRAME_US);
-        if (prg_size != 0 && --boot_frames == 0) {
+        /* The program goes in once BASIC is ready for it: before, the
+         * KERNAL's start would clear it. */
+        if (prg_size != 0 && ++boot_frames >= GO64_BOOT_FRAMES &&
+            (go64_ready(&machine) || boot_frames >= GO64_BOOT_LIMIT)) {
             go64_load_prg(&machine, prg, prg_size);
             prg_size = 0;
         }

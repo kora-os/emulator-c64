@@ -105,6 +105,9 @@ def run(q, qmp):
     launch("go64 pilot.prg")
     wait_border(q, "pilot-prg", lambda pixel: pixel == (0x81, 0x33, 0x38))
     escape()
+    launch("go64 pilot.d64")  # the same program, the disk's first PRG
+    wait_border(q, "pilot-d64", lambda pixel: pixel == (0x81, 0x33, 0x38))
+    escape()
     q.send("echo emulator-returned\r")
     q.expect(rb"\r?\nemulator-returned\r?\n")
 
