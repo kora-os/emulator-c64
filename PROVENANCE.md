@@ -14,7 +14,10 @@ after each tick, and the CPU port's output callback lays the cartridge's ROM
 over the core's map after the core's own `_c64_cpu_port_out`. This leans on
 the core's internals (those two static functions, `c64_t` and `m6502_t`
 fields), so a core update has to check them; patching the core instead would
-make every update reapply the patch. In the same way `go64_start` sets the
+make every update reapply the patch. The same loop catches the CPU fetching
+the KERNAL's `LOAD` (`$FFD5`, `$F49E`) for device 8, serves the file from the
+inserted D64, and returns to the caller with `m6502.h`'s prefetch, in place
+of the 1541 the core does not emulate. In the same way `go64_start` sets the
 VIC's border positions for the power-on value of `$D011` and `$D016`: the
 core sets them only when those registers are written, and a cartridge that
 starts before the KERNAL sets up the VIC would get no border.

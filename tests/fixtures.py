@@ -120,6 +120,64 @@ def cartridges(output):
     (output / "truncated.crt").write_bytes((output / "ocean.crt").read_bytes()[:-100])
 
 
+def disk(files, name=b"GO64 FIXTURE", disk_id=b"G6"):
+    """A 35-track D64 with a BAM (NAME, DISK_ID) and FILES of (type, name,
+    data) in its directory, each file on its own sectors from track 1."""
+    image = bytearray(683 * 256)
+    counts = [21] * 17 + [19] * 7 + [18] * 6 + [17] * 5
+    used = {track: 0 for track in range(1, 36)}
+    used[18] = 2
+    directory = sector_offset(18, 1)
+    image[directory:directory + 2] = b"\x00\xff"
+    place = [1, 0]
+    for index, (kind, file_name, data) in enumerate(files):
+        chunks = [data[i:i + 254] for i in range(0, len(data), 254)] or [b""]
+        sectors = []
+        for _ in chunks:
+            if place[1] == counts[place[0] - 1]:
+                place = [place[0] + 1, 0]
+            sectors.append(tuple(place))
+            used[place[0]] += 1
+            place[1] += 1
+        for i, (chunk, (track, sector)) in enumerate(zip(chunks, sectors)):
+            at = sector_offset(track, sector)
+            link = bytes(sectors[i + 1]) if i + 1 < len(sectors) else bytes([0, len(chunk) + 1])
+            image[at:at + 2] = link
+            image[at + 2:at + 2 + len(chunk)] = chunk
+        e = directory + 32 * index
+        image[e + 2:e + 5] = bytes([kind, *sectors[0]])
+        image[e + 5:e + 21] = file_name.ljust(16, b"\xa0")
+        image[e + 30:e + 32] = len(sectors).to_bytes(2, "little")
+    bam = sector_offset(18, 0)
+    image[bam:bam + 4] = b"\x12\x01\x41\x00"
+    for track in range(1, 36):
+        image[bam + 4 * track] = counts[track - 1] - used[track]
+    image[bam + 0x90:bam + 0xab] = (name.ljust(16, b"\xa0") + b"\xa0\xa0" + disk_id + b"\xa0" + b"2A"
+                                   + b"\xa0" * 4)
+    return bytes(image)
+
+
+def loader(wanted):
+    """A BASIC line, 10 SYS2061, then machine code that loads WANTED from
+    device 8 through the KERNAL (SETNAM, SETLFS with secondary address 1,
+    LOAD), keeps the end it returns at $FB, and jumps to $C000; on an error
+    it sets a red border."""
+    base = 0x0801
+    stub = (0x080b).to_bytes(2, "little") + b"\x0a\x00\x9e2061\x00\x00\x00"
+    code_at = base + len(stub)
+    assert code_at == 2061
+    error_at = code_at + 32
+    name_at = error_at + 8
+    code = (bytes([0xa9, len(wanted), 0xa2, name_at & 0xff, 0xa0, name_at >> 8, 0x20, 0xbd, 0xff,
+                   0xa9, 0x01, 0xa2, 0x08, 0xa0, 0x01, 0x20, 0xba, 0xff,
+                   0xa9, 0x00, 0x20, 0xd5, 0xff,
+                   0xb0, 0x07, 0x86, 0xfb, 0x84, 0xfc])
+            + jump(0xc000))
+    assert code_at + len(code) == error_at
+    code += stay(border(2), error_at)
+    return base.to_bytes(2, "little") + stub + code + wanted
+
+
 def generate(output):
     output.mkdir(parents=True, exist_ok=True)
     # 10 POKE 53280,2 turns the border red and returns to BASIC.
@@ -134,6 +192,12 @@ def generate(output):
     (output / "short.d64").write_bytes(d64(pilot)[:-256])
     (output / "loop.d64").write_bytes(d64(pilot, loop=True))
     cartridges(output)
+    # BOOT loads PART, a program at $C000 that sets a light red border; a SEQ
+    # file of the same name comes first, which LOAD passes over.
+    part = (0xc000).to_bytes(2, "little") + stay(border(10), 0xc000).ljust(300, b"\xea")
+    (output / "multi.d64").write_bytes(disk([(0x82, b"BOOT", loader(b"PART")), (0x81, b"PART", b"NOTES"),
+                                             (0x82, b"PART", part)]))
+    (output / "missing.d64").write_bytes(disk([(0x82, b"BOOT", loader(b"GONE"))]))
 
     # Synthetic replacement firmware proves the override reaches the CPU.
     # Its reset routine enables the VIC, sets a yellow border, and loops.
