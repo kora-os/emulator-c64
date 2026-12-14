@@ -19,20 +19,25 @@ tools/build-port.sh ../.. build/port --run    # from kora's emulators/c64
 At the KoraCLI prompt, use `!go64` in Python or BASIC mode or `go64` in OS mode.
 Use Meta+M to switch screens and Escape to close the emulator. F1 through F8
 are the C64 function keys. Tab maps to RUN/STOP, Page Up to RESTORE, and Alt
-to the Commodore key. QEMU `virt` runs silently. The frontend feeds 48 kHz
+to the Commodore key. The numeric keypad is a joystick in port 2 (`--joystick 1`
+for port 1): 8, 4, 6 and 2 move, 7, 9, 1 and 3 move diagonally, and 0, 5 and
+Enter fire. QEMU `virt` runs silently. The frontend feeds 48 kHz
 PCM to the KoraOS sound device when available. Use `--mute` to suppress it.
 
 ```text
-go64 [--rom open|DIR] [--mute] [PROGRAM.prg]
+go64 [--rom open|DIR] [--joystick 1|2] [--mute] [PROGRAM.prg|DISK.d64]
 ```
 
 ## Bring your own ROMs and programs
 
 The system `emulators` directory is available as `emulators:` in KoraOS.
-Copy programs into `emulators/c64/images/` on the boot filesystem. A bare PRG
-filename is tried in the current directory and then in that folder. A BASIC
-PRG at `$0801` runs after loading. For other load addresses, use the program's
-documented BASIC `SYS` address to start it.
+Copy programs into `emulators/c64/images/` on the boot filesystem. A bare
+filename is tried in the current directory and then in that folder. A `.prg`
+loads as it is; a `.d64` disk image loads its first program, which suits
+games that are one file (the drive itself is not emulated, so a program that
+loads more from the disk stops there). The program goes into memory once
+BASIC has printed READY, and a BASIC program at `$0801` runs. For other load
+addresses, use the program's documented BASIC `SYS` address to start it.
 
 The default ROM set is `emulators:c64/roms/open/`. Put a compatible, licensed
 set in a different directory and pass that path with `--rom`. A set comprises
@@ -50,8 +55,10 @@ Kora builds the emulator into every KoraOS image, and its SD image for Pi 3
 and Pi 4 too (`./build.sh --sd-image` there). This repository provides the
 build, install, and startup entry points kora uses.
 
-The pilot supports BASIC, keyboard input, SID audio, and PRG quickload.
-Disk, tape, and cartridge images are candidates for the next core evaluation.
+The pilot supports BASIC, keyboard input, a keypad joystick, SID audio, and
+quickloading a PRG or a D64's first program. The 1541 drive, tapes and
+cartridges (`.crt`) are not emulated: the core has no cartridge port, and its
+drive is a stub. They are candidates for the next core evaluation.
 
 ## Verify the port
 

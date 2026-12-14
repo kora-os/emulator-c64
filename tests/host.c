@@ -29,22 +29,12 @@ static void frames(unsigned count) {
     }
 }
 
-static bool ready(void) {
-    static const uint8_t ready_codes[] = {18, 5, 1, 4, 25, 46};
-    for (unsigned offset = 0x400; offset <= 0x7e8 - sizeof(ready_codes); offset++) {
-        if (memcmp(machine.ram + offset, ready_codes, sizeof(ready_codes)) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 int main(int argc, char **argv) {
     check(argc == 3, "ROM and fixture directories supplied");
     check(go64_read_roms(argv[1], &roms), "read open ROM set");
     go64_start(&machine, &roms, (chips_audio_callback_t){.func = count_samples});
     frames(GO64_BOOT_FRAMES);
-    check(ready(), "default Open ROMs reached READY");
+    check(go64_ready(&machine), "default Open ROMs reached READY");
     check(samples > 60000, "core produced 48 kHz mono samples");
 
     size_t size;
@@ -53,6 +43,22 @@ int main(int argc, char **argv) {
     go64_load_prg(&machine, prg, size);
     frames(60);
     check((machine.vic.reg.ec & 15) == 2, "BASIC fixture ran after quickload");
+    c64_discard(&machine);
+
+    /* A D64's first PRG (after a SEQ file), spread over two sectors. */
+    check(!go64_read_d64("pilot.prg", argv[2], prg, &size), "D64 reader wants a .d64");
+    check(!go64_read_program("short.d64", argv[2], prg, &size), "reject a D64 of the wrong size");
+    check(!go64_read_program("loop.d64", argv[2], prg, &size), "reject a D64 whose chain loops");
+    check(go64_read_program("pilot.d64", argv[2], prg, &size) && size == 264 &&
+              prg[0] == 0x01 && prg[1] == 0x08, "read the PRG from pilot.d64");
+    go64_start(&machine, &roms, (chips_audio_callback_t){0});
+    for (unsigned i = 0; i < GO64_BOOT_LIMIT && !go64_ready(&machine); i++) {
+        frames(1);
+    }
+    check(go64_ready(&machine), "Open ROMs ready again");
+    go64_load_prg(&machine, prg, size);
+    frames(60);
+    check((machine.vic.reg.ec & 15) == 2, "D64 program ran after quickload");
     c64_discard(&machine);
 
     char *override = go64_join(argv[2], "override");
