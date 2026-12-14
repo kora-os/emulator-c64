@@ -110,6 +110,11 @@ def run(q, qmp):
     launch("go64 pilot.d64")  # the same program, the disk's first PRG
     wait_border(q, "pilot-d64", lambda pixel: pixel == (0x81, 0x33, 0x38))
     escape()
+    # The disk stays in the drive: BOOT, run from it, loads PART through the
+    # KERNAL, which sets a light red border.
+    launch("go64 multi.d64")
+    wait_border(q, "multi-d64", lambda pixel: pixel == (0xc4, 0x6c, 0x71))
+    escape()
     # Bank-switched cartridges: Ocean's bank 2 sets light green, EasyFlash
     # boots in Ultimax mode and runs bank 1 in 16K mode, light blue.
     launch("go64 ocean.crt")

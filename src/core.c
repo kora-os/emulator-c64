@@ -111,8 +111,11 @@ static unsigned d64_sectors_in(unsigned track) {
     return track <= 17 ? 21 : track <= 24 ? 19 : track <= 30 ? 18 : 17;
 }
 
-static const uint8_t *d64_sector(unsigned tracks, unsigned track, unsigned sector) {
-    if (track == 0 || track > tracks || sector >= d64_sectors_in(track)) {
+/* The inserted disk's tracks: 35 or 40, 0 without one. */
+static unsigned disk_tracks;
+
+static const uint8_t *d64_sector(unsigned track, unsigned sector) {
+    if (track == 0 || track > disk_tracks || sector >= d64_sectors_in(track)) {
         return NULL;
     }
     unsigned index = sector;
@@ -122,7 +125,67 @@ static const uint8_t *d64_sector(unsigned tracks, unsigned track, unsigned secto
     return disk + (size_t)index * 256;
 }
 
+/* A walk through the directory. An entry is 32 bytes: its type (bit 7
+ * closed, bit 6 locked, 0-4 DEL, SEQ, PRG, USR, REL), the first sector,
+ * the name (16 bytes padded with $A0) and at 30 its length in blocks. A
+ * chain can be no longer than the disk, which also ends a loop in a
+ * damaged one. */
+struct d64_walk {
+    unsigned track, sector, entry, steps;
+};
+
+static const uint8_t *d64_next(struct d64_walk *walk) {
+    while (walk->track != 0 && walk->steps < D64_SECTORS_40) {
+        const uint8_t *block = d64_sector(walk->track, walk->sector);
+        if (block == NULL) {
+            return NULL;
+        }
+        while (walk->entry < 8) {
+            const uint8_t *entry = block + 32 * walk->entry++;
+            if (entry[2] != 0) {
+                return entry;
+            }
+        }
+        walk->track = block[0];
+        walk->sector = block[1];
+        walk->entry = 0;
+        walk->steps++;
+    }
+    return NULL;
+}
+
+static bool d64_is_program(const uint8_t *entry) {
+    return (entry[2] & 0x87) == 0x82; /* a closed PRG */
+}
+
+/* The file of a directory ENTRY: its sector chain. */
+static bool d64_read_file(const uint8_t *entry, uint8_t *bytes, size_t *size) {
+    size_t used = 0;
+    unsigned track = entry[3], sector = entry[4];
+    for (unsigned steps = 0; track != 0; steps++) {
+        const uint8_t *block = d64_sector(track, sector);
+        if (block == NULL || steps == D64_SECTORS_40) {
+            return false;
+        }
+        size_t count = block[0] != 0 ? 254 : block[1] >= 1 ? (size_t)block[1] - 1 : 0;
+        if (used + count > GO64_PRG_LIMIT) {
+            return false;
+        }
+        memcpy(bytes + used, block + 2, count);
+        used += count;
+        track = block[0];
+        sector = block[1];
+    }
+    *size = used;
+    return true;
+}
+
+void go64_remove_disk(void) {
+    disk_tracks = 0;
+}
+
 bool go64_read_d64(const char *path, const char *fallback, uint8_t *bytes, size_t *size) {
+    go64_remove_disk();
     if (!has_extension(path, ".d64")) {
         return false;
     }
@@ -138,51 +201,134 @@ bool go64_read_d64(const char *path, const char *fallback, uint8_t *bytes, size_
     if (!complete || tracks == 0) {
         return false;
     }
-    /* The first closed PRG in the directory. A chain can be no longer than
-     * the disk, which also ends a loop in a damaged one. */
-    unsigned start_track = 0, start_sector = 0;
-    unsigned track = 18, sector = 1;
-    for (unsigned steps = 0; track != 0 && start_track == 0 && steps < D64_SECTORS_40; steps++) {
-        const uint8_t *block = d64_sector(tracks, track, sector);
-        if (block == NULL) {
+    disk_tracks = tracks;
+    struct d64_walk walk = {18, 1, 0, 0};
+    const uint8_t *entry;
+    while ((entry = d64_next(&walk)) != NULL && !d64_is_program(entry)) {
+    }
+    if (entry == NULL || !d64_read_file(entry, bytes, size) || !program_fits(bytes, *size)) {
+        go64_remove_disk();
+        return false;
+    }
+    return true;
+}
+
+/* Whether a directory NAME matches the 1541's PATTERN of LENGTH: ? stands
+ * for any character, * for the rest of the name. */
+static bool d64_match(const uint8_t *pattern, size_t length, const uint8_t *name) {
+    for (size_t i = 0; i < 16; i++) {
+        uint8_t have = name[i] == 0xA0 ? 0 : name[i];
+        if (i == length) {
+            return have == 0;
+        }
+        if (pattern[i] == '*') {
+            return true;
+        }
+        if (have == 0 || (pattern[i] != '?' && pattern[i] != have)) {
             return false;
         }
-        for (unsigned entry = 0; entry < 8; entry++) {
-            const uint8_t *e = block + entry * 32;
-            if ((e[2] & 0x87) == 0x82) {
-                start_track = e[3];
-                start_sector = e[4];
+    }
+    return length == 16 || pattern[16] == '*';
+}
+
+/* The directory as the 1541 sends it for LOAD"$": a BASIC program at $0401
+ * whose line numbers are the blocks, a header with the disk's name and ID
+ * (in reverse), a line a file, then the blocks free. */
+static size_t d64_listing(uint8_t *bytes) {
+    static const char *const types[] = {"DEL", "SEQ", "PRG", "USR", "REL"};
+    const uint8_t *bam = d64_sector(18, 0);
+    size_t used = 2;
+    bytes[0] = 0x01;
+    bytes[1] = 0x04;
+    uint8_t text[40];
+    unsigned blocks = 0;
+    struct d64_walk walk = {18, 1, 0, 0};
+    for (int line = -1;; line++) {
+        size_t length = 0;
+        if (line < 0) {
+            text[length++] = 0x12;
+            text[length++] = '"';
+            memcpy(text + length, bam + 0x90, 16);
+            length += 16;
+            text[length++] = '"';
+            text[length++] = ' ';
+            for (unsigned i = 0xA2; i < 0xA7; i++) { /* the ID and DOS type */
+                text[length++] = bam[i] == 0xA0 ? ' ' : bam[i];
+            }
+            blocks = 0;
+        } else {
+            const uint8_t *entry = d64_next(&walk);
+            if (entry == NULL) {
                 break;
             }
+            blocks = entry[30] | entry[31] << 8;
+            for (unsigned width = blocks < 10 ? 3 : blocks < 100 ? 2 : 1; width > 0; width--) {
+                text[length++] = ' ';
+            }
+            text[length++] = '"';
+            size_t name = 0;
+            while (name < 16 && entry[5 + name] != 0xA0) {
+                text[length++] = entry[5 + name++];
+            }
+            text[length++] = '"';
+            for (; name < 16; name++) {
+                text[length++] = ' ';
+            }
+            text[length++] = entry[2] & 0x80 ? ' ' : '*';
+            memcpy(text + length, (entry[2] & 7) < 5 ? types[entry[2] & 7] : "???", 3);
+            length += 3;
+            text[length++] = entry[2] & 0x40 ? '<' : ' ';
         }
-        track = block[0];
-        sector = block[1];
+        unsigned next = 0x0401 + (unsigned)(used - 2) + 5 + (unsigned)length;
+        uint8_t head[4] = {next & 0xFF, next >> 8, blocks & 0xFF, blocks >> 8};
+        memcpy(bytes + used, head, 4);
+        memcpy(bytes + used + 4, text, length);
+        used += 4 + length;
+        bytes[used++] = 0;
     }
-    if (start_track == 0) {
-        return false;
+    unsigned free_blocks = 0;
+    for (unsigned track = 1; track <= 35; track++) {
+        free_blocks += track == 18 ? 0 : bam[4 * track];
     }
-    size_t used = 0;
-    track = start_track;
-    sector = start_sector;
-    for (unsigned steps = 0; track != 0; steps++) {
-        const uint8_t *block = d64_sector(tracks, track, sector);
-        if (block == NULL || steps == D64_SECTORS_40) {
-            return false;
+    static const char blocks_free[] = "BLOCKS FREE.";
+    unsigned next = 0x0401 + (unsigned)(used - 2) + 5 + (sizeof(blocks_free) - 1);
+    uint8_t head[4] = {next & 0xFF, next >> 8, free_blocks & 0xFF, free_blocks >> 8};
+    memcpy(bytes + used, head, 4);
+    memcpy(bytes + used + 4, blocks_free, sizeof(blocks_free) - 1);
+    used += 4 + sizeof(blocks_free) - 1;
+    bytes[used++] = 0;
+    bytes[used++] = 0;
+    bytes[used++] = 0;
+    return used;
+}
+
+/* What LOAD NAME (LENGTH bytes) finds on the disk, as a PRG: the
+ * directory for $, or the first program the pattern matches, after an
+ * optional drive (0:) and before any type (,P). 0 if there is none. */
+static size_t d64_load(const uint8_t *name, size_t length, uint8_t *bytes) {
+    if (length >= 2 && name[0] >= '0' && name[0] <= '9' && name[1] == ':') {
+        name += 2;
+        length -= 2;
+    } else if (length >= 1 && name[0] == ':') {
+        name++;
+        length--;
+    }
+    const uint8_t *comma = memchr(name, ',', length);
+    if (comma != NULL) {
+        length = (size_t)(comma - name);
+    }
+    if (length >= 1 && name[0] == '$') {
+        return d64_sector(18, 0) != NULL ? d64_listing(bytes) : 0;
+    }
+    struct d64_walk walk = {18, 1, 0, 0};
+    const uint8_t *entry;
+    while ((entry = d64_next(&walk)) != NULL) {
+        size_t size;
+        if (d64_is_program(entry) && d64_match(name, length, entry + 5)) {
+            return d64_read_file(entry, bytes, &size) && size >= 2 ? size : 0;
         }
-        size_t count = block[0] != 0 ? 254 : block[1] >= 1 ? (size_t)block[1] - 1 : 0;
-        if (used + count > GO64_PRG_LIMIT) {
-            return false;
-        }
-        memcpy(bytes + used, block + 2, count);
-        used += count;
-        track = block[0];
-        sector = block[1];
     }
-    if (!program_fits(bytes, used)) {
-        return false;
-    }
-    *size = used;
-    return true;
+    return 0;
 }
 
 bool go64_read_program(const char *path, const char *fallback, uint8_t *bytes, size_t *size) {
@@ -321,17 +467,79 @@ static void cart_io(c64_t *sys, uint64_t *pins) {
     }
 }
 
+/* The drive: with a disk in, LOAD from device 8 reads its files. The
+ * KERNAL's LOAD (the jump table's $FFD5, and $F49E behind it, which programs
+ * call too) is caught as the CPU fetches it and done here, then the CPU
+ * returns from it: no drive to talk to over the serial bus, so a program
+ * that brings its own loader still cannot load. The KERNAL's parameters are
+ * in zero page: the device at $BA, the secondary address at $B9, the name's
+ * length and address at $B7 and $BB; A is 0 to load, else to verify. */
+static uint8_t loaded[GO64_PRG_LIMIT];
+
+static bool kernal_visible(const c64_t *sys) {
+    bool ultimax = cart.mapper != CART_NONE && cart.game && !cart.exrom;
+    return !ultimax && (sys->cpu_port & C64_CPUPORT_HIRAM) != 0;
+}
+
+static void drive_load(c64_t *sys, uint64_t *pins) {
+    uint8_t *ram = sys->ram; /* zero page and the stack are always RAM */
+    m6502_t *cpu = &sys->cpu;
+    uint8_t name[256];
+    size_t length = ram[0xB7];
+    unsigned name_address = ram[0xBB] | ram[0xBC] << 8;
+    for (size_t i = 0; i < length; i++) {
+        name[i] = mem_rd(&sys->mem_cpu, (uint16_t)(name_address + i));
+    }
+    size_t size = length == 0 ? 0 : d64_load(name, length, loaded);
+    if (size == 0) {
+        cpu->A = length == 0 ? 8 : 4; /* MISSING FILE NAME, FILE NOT FOUND */
+        cpu->P |= M6502_CF;
+    } else {
+        bool verify = cpu->A != 0;
+        unsigned address = ram[0xB9] == 0 ? (unsigned)(cpu->X | cpu->Y << 8) : (unsigned)(loaded[0] | loaded[1] << 8);
+        uint8_t status = 0x40; /* end of file */
+        for (size_t i = 2; i < size && address <= 0xFFFF; i++, address++) {
+            uint16_t at = (uint16_t)address;
+            if (verify) {
+                status |= mem_rd(&sys->mem_cpu, at) != loaded[i] ? 0x10 : 0;
+            } else if (sys->io_mapped && (at & 0xF000) == 0xD000) {
+                ram[at] = loaded[i]; /* under the I/O chips */
+            } else {
+                mem_wr(&sys->mem_cpu, at, loaded[i]);
+            }
+        }
+        ram[0x90] |= status;
+        ram[0xAE] = cpu->X = address & 0xFF; /* the end, as the KERNAL leaves it */
+        ram[0xAF] = cpu->Y = (address >> 8) & 0xFF;
+        cpu->P &= (uint8_t)~M6502_CF;
+    }
+    /* RTS, then the fetch of the caller's next instruction in place of the
+     * one at the KERNAL's entry (m6502.h's way to send the CPU elsewhere). */
+    uint8_t stack = cpu->S;
+    uint16_t back = (uint16_t)((ram[0x100 + (uint8_t)(stack + 1)] | ram[0x100 + (uint8_t)(stack + 2)] << 8) + 1);
+    cpu->S = (uint8_t)(stack + 2);
+    *pins = (*pins & (M6502_IRQ | M6502_NMI | M6502_RDY | M6510_AEC)) | M6502_SYNC | M6502_RW;
+    M6502_SET_ADDR(*pins, back);
+    M6502_SET_DATA(*pins, mem_rd(&sys->mem_cpu, back));
+    m6502_set_pc(cpu, back);
+}
+
 uint32_t go64_exec(c64_t *sys, uint32_t micro_seconds) {
     bool io = cart.mapper != CART_NONE && cart.mapper != CART_NORMAL;
-    if (!io) {
+    bool drive = disk_tracks != 0;
+    if (!io && !drive) {
         return c64_exec(sys, micro_seconds);
     }
     uint32_t ticks = clk_us_to_ticks(C64_FREQUENCY, micro_seconds);
     uint64_t pins = sys->pins;
     for (uint32_t tick = 0; tick < ticks; tick++) {
         pins = _c64_tick(sys, pins);
-        if ((M6502_GET_ADDR(pins) & 0xFE00) == 0xDE00 && sys->io_mapped) {
+        uint16_t address = M6502_GET_ADDR(pins);
+        if (io && (address & 0xFE00) == 0xDE00 && sys->io_mapped) {
             cart_io(sys, &pins);
+        } else if (drive && (pins & M6502_SYNC) && (address == 0xFFD5 || address == 0xF49E) &&
+                   kernal_visible(sys) && sys->ram[0xBA] == 8) {
+            drive_load(sys, &pins);
         }
     }
     sys->pins = pins;

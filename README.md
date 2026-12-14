@@ -33,11 +33,18 @@ go64 [--rom open|DIR] [--joystick 1|2] [--mute] [PROGRAM.prg|DISK.d64|CARTRIDGE.
 The system `emulators` directory is available as `emulators:` in KoraOS.
 Copy programs into `emulators/c64/images/` on the boot filesystem. A bare
 filename is tried in the current directory and then in that folder. A `.prg`
-loads as it is; a `.d64` disk image loads its first program, which suits
-games that are one file (the drive itself is not emulated, so a program that
-loads more from the disk stops there). The program goes into memory once
-BASIC has printed READY, and a BASIC program at `$0801` runs. For other load
-addresses, use the program's documented BASIC `SYS` address to start it.
+loads as it is; a `.d64` disk image loads its first program. The program goes
+into memory once BASIC has printed READY, and a BASIC program at `$0801`
+runs. For other load addresses, use the program's documented BASIC `SYS`
+address to start it.
+
+The disk stays in drive 8 afterwards. `LOAD"$",8` and `LIST` show its
+directory, and `LOAD"NAME",8,1` (or a program calling the KERNAL's `LOAD`)
+reads a file from it: `*` and `?` match as on a 1541, and only programs
+(PRG) load. That is enough for games that load their parts with the KERNAL.
+The 1541 itself is not emulated, though: a game with its own fast loader,
+which talks to the drive over the serial bus, stops when it loads, and
+nothing can be saved to the disk.
 
 A `.crt` cartridge image is plugged in before the machine starts, as on a
 real C64: the KERNAL starts an 8K or 16K cartridge, and an Ultimax one
@@ -70,10 +77,10 @@ and Pi 4 too (`./build.sh --sd-image` there). This repository provides the
 build, install, and startup entry points kora uses.
 
 The pilot supports BASIC, keyboard input, a keypad joystick, SID audio,
-quickloading a PRG or a D64's first program, and cartridges. The 1541 drive
-and tapes are not emulated: the core's drive is a stub. The core has no
-expansion port either; go64 adds one around it (`src/core.c`, see
-[PROVENANCE.md](PROVENANCE.md)).
+quickloading a PRG or a D64's first program, LOAD from a D64 in drive 8,
+and cartridges. The 1541 and tapes are not emulated: the core's drive is a
+stub. The core has no expansion port either; go64 adds one around it, and
+the KERNAL LOAD trap (`src/core.c`, see [PROVENANCE.md](PROVENANCE.md)).
 
 ## Verify the port
 

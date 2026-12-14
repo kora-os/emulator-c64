@@ -38,8 +38,10 @@ struct go64_roms {
 char *go64_join(const char *directory, const char *name);
 bool go64_read_roms(const char *directory, struct go64_roms *roms);
 bool go64_read_prg(const char *path, const char *fallback, uint8_t *bytes, size_t *size);
-/* The first program on a D64 disk image, as a PRG (load address first). */
+/* The first program on a D64 disk image, as a PRG (load address first).
+ * The disk stays in the drive: LOAD from device 8 reads its files. */
 bool go64_read_d64(const char *path, const char *fallback, uint8_t *bytes, size_t *size);
+void go64_remove_disk(void);
 /* A .prg file, or the first program of a .d64. */
 bool go64_read_program(const char *path, const char *fallback, uint8_t *bytes, size_t *size);
 /* A cartridge image (CRT): normal 8K, 16K or Ultimax, Ocean, Magic Desk or
@@ -49,7 +51,8 @@ void go64_remove_cart(void);
 /* True once READY. is on the text screen at $0400. */
 bool go64_ready(const c64_t *machine);
 void go64_start(c64_t *machine, const struct go64_roms *roms, chips_audio_callback_t audio);
-/* c64_exec with the expansion port: use it in place of c64_exec. */
+/* c64_exec with the expansion port and the drive: use it in place of
+ * c64_exec. */
 uint32_t go64_exec(c64_t *machine, uint32_t micro_seconds);
 void go64_load_prg(c64_t *machine, uint8_t *bytes, size_t size);
 

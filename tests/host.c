@@ -41,6 +41,54 @@ static void plug(const char *name, const char *directory) {
     go64_start(&machine, &roms, (chips_audio_callback_t){0});
 }
 
+/* Start the machine and wait for READY. */
+static void boot(void) {
+    go64_start(&machine, &roms, (chips_audio_callback_t){0});
+    for (unsigned i = 0; i < GO64_BOOT_LIMIT && !go64_ready(&machine); i++) {
+        frames(1);
+    }
+    check(go64_ready(&machine), "Open ROMs ready");
+}
+
+/* Type TEXT (at most 10 characters) through the keyboard buffer. */
+static void type(const char *text) {
+    size_t length = strlen(text);
+    memcpy(machine.ram + 0x277, text, length);
+    machine.ram[0xC6] = (uint8_t)length;
+}
+
+static void disks(const char *directory) {
+    size_t size;
+    /* BOOT is quickloaded and run; it loads PART through the KERNAL, past a
+     * SEQ file of the same name. */
+    check(go64_read_d64("multi.d64", directory, prg, &size), "read BOOT from multi.d64");
+    boot();
+    go64_load_prg(&machine, prg, size);
+    frames(60);
+    check(border() == 10, "BOOT loaded PART from the disk");
+    check((machine.ram[0xFB] | machine.ram[0xFC] << 8) == 0xC000 + 300, "LOAD returned PART's end");
+    c64_discard(&machine);
+
+    /* LOAD"$",8 from BASIC: the directory, as a program at BASIC's start. */
+    boot();
+    type("LOAD\"$\",8\r");
+    frames(60);
+    const uint8_t *listing = machine.ram + 0x0801;
+    check(listing[2] == 0 && listing[3] == 0 && listing[4] == 0x12 &&
+              memcmp(listing + 6, "GO64 FIXTURE", 12) == 0, "directory header with the disk's name");
+    const uint8_t *first = machine.ram + (listing[0] | listing[1] << 8);
+    check(first[2] == 1 && memcmp(first + 4, "   \"BOOT\"", 9) == 0, "BOOT listed with its one block");
+    c64_discard(&machine);
+
+    check(go64_read_d64("missing.d64", directory, prg, &size), "read BOOT from missing.d64");
+    boot();
+    go64_load_prg(&machine, prg, size);
+    frames(60);
+    check(border() == 2, "LOAD of a missing file returned an error");
+    c64_discard(&machine);
+    go64_remove_disk();
+}
+
 static void cartridges(const char *directory) {
     size_t size;
     check(!go64_read_crt("pilot.prg", directory), "cartridge reader wants a .crt");
@@ -135,6 +183,9 @@ int main(int argc, char **argv) {
     frames(60);
     check((machine.vic.reg.ec & 15) == 2, "D64 program ran after quickload");
     c64_discard(&machine);
+    go64_remove_disk();
+
+    disks(argv[2]);
 
     cartridges(argv[2]);
 
