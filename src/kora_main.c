@@ -179,7 +179,7 @@ static bool events(screen_t *screen) {
 }
 
 static void usage(FILE *stream) {
-    fputs("Usage: go64 [--rom open|DIR] [--joystick 1|2] [--mute] [PROGRAM.prg|DISK.d64]\n", stream);
+    fputs("Usage: go64 [--rom open|DIR] [--joystick 1|2] [--mute] [PROGRAM.prg|DISK.d64|CARTRIDGE.crt]\n", stream);
 }
 
 int main(int argc, char **argv) {
@@ -214,8 +214,9 @@ int main(int argc, char **argv) {
         return 1;
     }
     size_t prg_size = 0;
-    if (image != NULL && !go64_read_program(image, C64_ROOT "images", prg, &prg_size)) {
-        fprintf(stderr, "go64: cannot load C64 PRG %s\n", image);
+    if (image != NULL && !go64_read_crt(image, C64_ROOT "images") &&
+        !go64_read_program(image, C64_ROOT "images", prg, &prg_size)) {
+        fprintf(stderr, "go64: cannot load C64 image %s\n", image);
         return 1;
     }
 
@@ -236,7 +237,7 @@ int main(int argc, char **argv) {
     unsigned boot_frames = 0;
     unsigned long next = uptime_us();
     while (!screen_gone(screen) && events(screen)) {
-        c64_exec(&machine, GO64_FRAME_US);
+        go64_exec(&machine, GO64_FRAME_US);
         /* The program goes in once BASIC is ready for it: before, the
          * KERNAL's start would clear it. */
         if (prg_size != 0 && ++boot_frames >= GO64_BOOT_FRAMES &&
