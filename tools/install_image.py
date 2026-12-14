@@ -51,7 +51,8 @@ def install(base, executable, output, fixtures):
             directory(C64 + "/roms/override")
             for name in ("basic.rom", "kernal.rom", "chargen.rom"):
                 put(fixtures / "override" / name, C64 + "/roms/override/" + name)
-            for name in ("pilot.prg", "overflow.prg", "pilot.d64"):
+            for name in ("pilot.prg", "overflow.prg", "pilot.d64", "ocean.crt", "easyflash.crt",
+                         "unsupported.crt"):
                 put(fixtures / name, C64 + "/images/" + name)
 
         put(ROOT / "tools/go64_launch.py", "/python/go64_launch.py")

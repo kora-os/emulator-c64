@@ -97,7 +97,9 @@ def run(q, qmp):
     q.send("go64 --rom emulators:c64/roms/missing\r")
     q.expect(rb"expected a 8192-byte ROM at emulators:c64/roms/missing/basic\.rom")
     q.send("go64 overflow.prg\r")
-    q.expect(rb"cannot load C64 PRG overflow\.prg")
+    q.expect(rb"cannot load C64 image overflow\.prg")
+    q.send("go64 unsupported.crt\r")
+    q.expect(rb"unsupported\.crt is a cartridge of type 1")
 
     launch("go64 --rom emulators:c64/roms/override --mute")
     wait_border(q, "replacement-rom", lambda pixel: pixel == (0xed, 0xf1, 0x71))
@@ -107,6 +109,14 @@ def run(q, qmp):
     escape()
     launch("go64 pilot.d64")  # the same program, the disk's first PRG
     wait_border(q, "pilot-d64", lambda pixel: pixel == (0x81, 0x33, 0x38))
+    escape()
+    # Bank-switched cartridges: Ocean's bank 2 sets light green, EasyFlash
+    # boots in Ultimax mode and runs bank 1 in 16K mode, light blue.
+    launch("go64 ocean.crt")
+    wait_border(q, "ocean-crt", lambda pixel: pixel == (0xa9, 0xff, 0x9f))
+    escape()
+    launch("go64 easyflash.crt")
+    wait_border(q, "easyflash-crt", lambda pixel: pixel == (0x70, 0x6d, 0xeb))
     escape()
     q.send("echo emulator-returned\r")
     q.expect(rb"\r?\nemulator-returned\r?\n")

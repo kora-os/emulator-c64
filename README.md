@@ -25,7 +25,7 @@ Enter fire. QEMU `virt` runs silently. The frontend feeds 48 kHz
 PCM to the KoraOS sound device when available. Use `--mute` to suppress it.
 
 ```text
-go64 [--rom open|DIR] [--joystick 1|2] [--mute] [PROGRAM.prg|DISK.d64]
+go64 [--rom open|DIR] [--joystick 1|2] [--mute] [PROGRAM.prg|DISK.d64|CARTRIDGE.crt]
 ```
 
 ## Bring your own ROMs and programs
@@ -38,6 +38,20 @@ games that are one file (the drive itself is not emulated, so a program that
 loads more from the disk stops there). The program goes into memory once
 BASIC has printed READY, and a BASIC program at `$0801` runs. For other load
 addresses, use the program's documented BASIC `SYS` address to start it.
+
+A `.crt` cartridge image is plugged in before the machine starts, as on a
+real C64: the KERNAL starts an 8K or 16K cartridge, and an Ultimax one
+starts itself. go64 runs these hardware types (the CRT header says which):
+
+| Type | Cartridge | Banking |
+|------|-----------|---------|
+| 0 | Normal: 8K, 16K or Ultimax | none |
+| 5 | Ocean (up to 512K) | 8K banks, chosen at `$DE00` |
+| 19 | Magic Desk (up to 1M) | 8K banks at `$DE00`, bit 7 switches it off |
+| 32 | EasyFlash (up to 1M) | 16K banks at `$DE00`, mode at `$DE02`, 256 bytes of RAM at `$DF00` |
+
+Other types (freezers such as Action Replay, and the rarer banking schemes)
+are refused with their type number.
 
 The default ROM set is `emulators:c64/roms/open/`. Put a compatible, licensed
 set in a different directory and pass that path with `--rom`. A set comprises
@@ -55,10 +69,11 @@ Kora builds the emulator into every KoraOS image, and its SD image for Pi 3
 and Pi 4 too (`./build.sh --sd-image` there). This repository provides the
 build, install, and startup entry points kora uses.
 
-The pilot supports BASIC, keyboard input, a keypad joystick, SID audio, and
-quickloading a PRG or a D64's first program. The 1541 drive, tapes and
-cartridges (`.crt`) are not emulated: the core has no cartridge port, and its
-drive is a stub. They are candidates for the next core evaluation.
+The pilot supports BASIC, keyboard input, a keypad joystick, SID audio,
+quickloading a PRG or a D64's first program, and cartridges. The 1541 drive
+and tapes are not emulated: the core's drive is a stub. The core has no
+expansion port either; go64 adds one around it (`src/core.c`, see
+[PROVENANCE.md](PROVENANCE.md)).
 
 ## Verify the port
 
@@ -73,7 +88,8 @@ CI checks the vendored code and firmware digests, builds the host harness,
 verifies the AArch64 PIE with the kernel's SDK, and runs kora's system
 workflow with this change in its submodule, where the installed command runs
 in QEMU (`./build.sh --smoke` there). The ROM override test uses a small
-synthetic firmware set. A change that needs one in the kernel, userland or
+synthetic firmware set, and the cartridge tests small generated images, one
+for each type and mode. A change that needs one in the kernel, userland or
 kora uses the same branch name in each of your forks: kora's system workflow
 picks them up together.
 Commodore 64 emulator for KoraOS

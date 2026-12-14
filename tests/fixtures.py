@@ -36,6 +36,90 @@ def d64(program, loop=False):
     return bytes(disk)
 
 
+def crt(kind, exrom, game, chips):
+    """A CRT image of hardware type KIND whose EXROM and GAME lines start as
+    given (0 is low), with CHIPS of (bank, load address, ROM)."""
+    image = bytearray(b"C64 CARTRIDGE   " + (64).to_bytes(4, "big") + b"\x01\x00" + kind.to_bytes(2, "big")
+                      + bytes([exrom, game]) + bytes(6) + b"GO64 FIXTURE".ljust(32, b"\x00"))
+    for bank, address, data in chips:
+        image += (b"CHIP" + (16 + len(data)).to_bytes(4, "big") + bytes(2) + bank.to_bytes(2, "big")
+                  + address.to_bytes(2, "big") + len(data).to_bytes(2, "big") + data)
+    return bytes(image)
+
+
+def rom(size, *parts):
+    """SIZE bytes of erased ROM with PARTS of (offset, bytes) in it."""
+    image = bytearray(b"\xff" * size)
+    for offset, data in parts:
+        image[offset:offset + len(data)] = data
+    return bytes(image)
+
+
+def border(color):
+    """LDA #COLOR, STA $D020. Nothing else sets up the VIC: with the display
+    off, the whole screen shows the border."""
+    return bytes([0xa9, color, 0x8d, 0x20, 0xd0])
+
+
+def stay(code, address):
+    """CODE at ADDRESS, then a jump to itself."""
+    return code + jump(address + len(code))
+
+
+def jump(address):
+    return bytes([0x4c, address & 0xff, address >> 8])
+
+
+def autostart(code):
+    """The start of a ROML the KERNAL runs at reset: cold and warm start at
+    $8009, the CBM80 signature, then CODE at $8009."""
+    return b"\x09\x80\x09\x80\xc3\xc2\xcd\x38\x30" + code
+
+
+def cartridges(output):
+    """Small cartridges whose programs set the border colour once they run
+    where each mapper puts them; the host test and the QEMU smoke test
+    check that colour."""
+    # Normal 8K: ROML at $8000, started by the KERNAL. Green.
+    (output / "normal8k.crt").write_bytes(crt(0, 0, 1, [
+        (0, 0x8000, rom(0x2000, (0, autostart(stay(border(5), 0x8009)))))]))
+    # Normal 16K: ROML jumps to ROMH at $A000. Yellow.
+    (output / "normal16k.crt").write_bytes(crt(0, 0, 0, [
+        (0, 0x8000, rom(0x4000, (0, autostart(jump(0xa000))), (0x2000, stay(border(7), 0xa000))))]))
+    # Ultimax: ROMH at $E000 holds the reset vector; the VIC sees its upper
+    # half ($5A first) at $3000. Cyan.
+    (output / "ultimax.crt").write_bytes(crt(0, 1, 0, [
+        (0, 0xe000, rom(0x2000, (0, stay(border(3), 0xe000)), (0x1000, b"\x5a"),
+                        (0x1ffa, b"\x00\xe0" * 3)))]))
+    # Ocean (as Ocean's games: header in 8K mode, run in 16K): bank 0 selects
+    # bank 2, whose code at $800E (each bank's) sets the bank's colour, light
+    # green for 2. Each bank ends with its number, seen at $BFFF too.
+    colors = [9, 6, 13, 14]
+    (output / "ocean.crt").write_bytes(crt(5, 0, 1, [
+        (bank, 0x8000, rom(0x2000, (0, autostart(b"\xa9\x02\x8d\x00\xde") if bank == 0 else b""),
+                           (0x0e, stay(border(colors[bank]), 0x800e)), (0x1fff, bytes([bank]))))
+        for bank in range(4)]))
+    # Magic Desk: bank 0 selects bank 1, which sets purple and switches the
+    # cartridge off; the host test puts a loop in the RAM at $8018 below it.
+    (output / "magicdesk.crt").write_bytes(crt(19, 0, 1, [
+        (0, 0x8000, rom(0x2000, (0, autostart(b"\xa9\x01\x8d\x00\xde")))),
+        (1, 0x8000, rom(0x2000, (0x0e, border(4) + b"\xa9\x80\x8d\x00\xde")))]))
+    # EasyFlash boots in Ultimax mode from bank 0's ROMH, copies a routine to
+    # its RAM at $DF00 and runs it there: it selects bank 1 and 16K mode and
+    # jumps to bank 1's ROML, which sets light blue. Bank 1's ROMH starts
+    # with $77.
+    routine = b"\xa9\x01\x8d\x00\xde\xa9\x07\x8d\x02\xde" + jump(0x8000)
+    boot = (bytes([0xa2, len(routine) - 1, 0xbd, 0x10, 0xe0, 0x9d, 0x00, 0xdf, 0xca, 0x10, 0xf7])
+            + jump(0xdf00))
+    (output / "easyflash.crt").write_bytes(crt(32, 1, 0, [
+        (0, 0xe000, rom(0x2000, (0, boot), (0x10, routine), (0x1ffa, b"\x00\xe0" * 3))),
+        (1, 0x8000, rom(0x2000, (0, stay(border(14), 0x8000)))),
+        (1, 0xa000, rom(0x2000, (0, b"\x77")))]))
+    # An Action Replay (type 1), and an Ocean image cut short.
+    (output / "unsupported.crt").write_bytes(crt(1, 0, 0, [(0, 0x8000, rom(0x2000))]))
+    (output / "truncated.crt").write_bytes((output / "ocean.crt").read_bytes()[:-100])
+
+
 def generate(output):
     output.mkdir(parents=True, exist_ok=True)
     # 10 POKE 53280,2 turns the border red and returns to BASIC.
@@ -49,6 +133,7 @@ def generate(output):
     (output / "pilot.d64").write_bytes(d64(pilot))
     (output / "short.d64").write_bytes(d64(pilot)[:-256])
     (output / "loop.d64").write_bytes(d64(pilot, loop=True))
+    cartridges(output)
 
     # Synthetic replacement firmware proves the override reaches the CPU.
     # Its reset routine enables the VIC, sets a yellow border, and loops.
